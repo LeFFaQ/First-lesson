@@ -1,5 +1,6 @@
 package ru.top.first_lesson
 
+import android.content.Context
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -22,6 +24,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -35,6 +38,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -62,15 +67,20 @@ data class Note(val id: Int, val title: String, val text: String)
 
 class MainActivity : ComponentActivity() {
 
+
+
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
 
 
         Log.d("MainActivity", "Activity is created")
 
         enableEdgeToEdge()
         setContent {
+            val context = applicationContext
+
             FirstlessonTheme {
                 NotesAppNavigation()
             }
@@ -80,14 +90,12 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NotesAppNavigation(modifier: Modifier = Modifier) {
-    val notes = remember {
-        mutableStateListOf(
-            Note(0, "Купить продукты", "Молоко, хлеб"),
-            Note(1, "Посмотреть скучную лекцию", "Разобраться с LazyColumn"),
-            Note(2, "Сделать домашку", "Построить космический шаттл"),
-        )
-    }
+fun NotesAppNavigation(
+    // Compose сам создаст ИЛИ вернет существующую ViewModel
+    notesViewModel: NotesViewModel = viewModel(),
+    modifier: Modifier = Modifier
+) {
+    val uiState by notesViewModel.uiState.collectAsState()
 
     val snackBarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -112,15 +120,16 @@ fun NotesAppNavigation(modifier: Modifier = Modifier) {
             composable("notes_list") {
                 // Список всех заметок
                 NotesListScreen(
-                    notes,
+                    notes = uiState.filteredNotes,
+                    isLoading = uiState.isLoading,
+                    searchQuery = uiState.searchQuery,
+                    onSearchQueryChanged = { notesViewModel.onSearchQueryChanged(it) },
                     onCardClick = { id ->
                         Log.d("MainActivity", "Нажатие на карточку $id}")
                         navController.navigate("note_detail/$id")
                     },
                     onDialogConfirm = { title, text ->
-                        val note = notes.lastOrNull()
-
-                        notes.add(Note((note?.id?.plus(1)) ?: 0, title, text))
+                        notesViewModel.addNote(title, text)
                     }
                 )
             }
@@ -130,16 +139,13 @@ fun NotesAppNavigation(modifier: Modifier = Modifier) {
                 arguments = listOf(navArgument("noteId") { type = NavType.IntType })
             ) { backStackEntry ->
                 val noteId = backStackEntry.arguments?.getInt("noteId")
-                val note = notes.find { it.id == noteId }
+                val note = uiState.notes.find { it.id == noteId }
 
                 NoteDetailScreen(
                     note,
                     onBackClick = { navController.popBackStack() },
                     onSaveClick = { updatedNote ->
-                        val index = notes.indexOfFirst { it.id == updatedNote.id }
-                        if (index != -1) {
-                            notes[index] = updatedNote
-                        }
+                        notesViewModel.updateNote(updatedNote)
                         navController.popBackStack() //Возвращение к предыдущему экрану
                     },
                     onDeleteClick = { note ->
@@ -158,7 +164,7 @@ fun NotesAppNavigation(modifier: Modifier = Modifier) {
                             if (result == SnackbarResult.ActionPerformed) {
                                 return@launch
                             }
-                            notes.remove(note)
+                            notesViewModel.deleteNote(note)
                         }
 
                     }
@@ -248,6 +254,9 @@ fun NoteDetailScreen(
 @Composable
 fun NotesListScreen(
     notes: List<Note>,
+    isLoading : Boolean,
+    searchQuery : String,
+    onSearchQueryChanged: (String) -> Unit,
     onCardClick: (Int) -> Unit,
     onDialogConfirm: (String, String) -> Unit,
     modifier: Modifier = Modifier
@@ -271,11 +280,16 @@ fun NotesListScreen(
             )
         }
     ) { innerPadding ->
-        var search by remember { mutableStateOf("") }
 
-        val filteredNotes = notes.filter {
-            it.title.contains(search, ignoreCase = true) ||
-                    it.text.contains(search, ignoreCase = true)
+        if (isLoading) {
+            Column(
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                CircularProgressIndicator()
+            }
+            return@Scaffold
         }
 
         LazyColumn(
@@ -287,29 +301,19 @@ fun NotesListScreen(
         ) {
             item {
                 OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChanged,
                     label = { Text("Поиск") },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            if (filteredNotes.isNotEmpty()) {
-                items(items = filteredNotes, key = { note -> note.id }) { note ->
-                    NoteCard(
-                        note,
-                        onCardClick,
-                        Modifier.animateItem()
-                    )
-                }
-            } else {
-                items(items = notes, key = { note -> note.id }) { note ->
-                    NoteCard(
-                        note,
-                        onCardClick,
-                        Modifier.animateItem()
-                    )
-                }
+            items(items = notes, key = { note -> note.id }) { note ->
+                NoteCard(
+                    note,
+                    onCardClick,
+                    Modifier.animateItem()
+                )
             }
             item {
                 Text("Количество элементов = ${notes.size}")
