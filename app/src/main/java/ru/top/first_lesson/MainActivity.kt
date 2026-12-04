@@ -1,6 +1,5 @@
 package ru.top.first_lesson
 
-import android.content.Context
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -16,10 +15,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -29,6 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -40,7 +38,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,10 +56,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import kotlinx.coroutines.launch
 import ru.top.first_lesson.ui.theme.FirstlessonTheme
-
-data class Note(val id: Int, val title: String, val text: String)
+import kotlinx.coroutines.launch
+import ru.top.first_lesson.SettingsManager.Companion.DEFAULT_USERNAME
+import ru.top.first_lesson.db.Note
+import ru.top.first_lesson.ui.screen.AddNoteDialog
+import ru.top.first_lesson.ui.screen.LoginScreen
+import ru.top.first_lesson.ui.screen.NoteCard
+import ru.top.first_lesson.ui.screen.NoteDetailScreen
+import ru.top.first_lesson.ui.screen.NotesListScreen
 
 
 class MainActivity : ComponentActivity() {
@@ -80,9 +82,18 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val context = applicationContext
+            val notesViewModel: NotesViewModel = viewModel()
 
-            FirstlessonTheme {
-                NotesAppNavigation()
+            val isDarkTheme by notesViewModel.isDarkTheme.collectAsState()
+
+            FirstlessonTheme(darkTheme = isDarkTheme) {
+                NotesAppNavigation(
+                    notesViewModel = notesViewModel,
+                    darkTheme = isDarkTheme,
+                    onThemeChanged = {
+                        notesViewModel.toggleTheme(!isDarkTheme)
+                    }
+                )
             }
         }
     }
@@ -92,10 +103,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun NotesAppNavigation(
     // Compose сам создаст ИЛИ вернет существующую ViewModel
-    notesViewModel: NotesViewModel = viewModel(),
+    notesViewModel: NotesViewModel,
+    darkTheme: Boolean,
+    onThemeChanged: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uiState by notesViewModel.uiState.collectAsState()
+    val username by notesViewModel.username.collectAsState()
 
     val snackBarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -114,13 +128,20 @@ fun NotesAppNavigation(
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = "notes_list",
+            startDestination = if (username == DEFAULT_USERNAME) "login" else "notes_list",
             Modifier.padding(innerPadding)
         ) {
+            composable("login") {
+
+                LoginScreen(
+                    { notesViewModel.saveUser(it) },
+                )
+            }
+
             composable("notes_list") {
                 // Список всех заметок
                 NotesListScreen(
-                    notes = uiState.filteredNotes,
+                    notes = uiState.notes,
                     isLoading = uiState.isLoading,
                     searchQuery = uiState.searchQuery,
                     onSearchQueryChanged = { notesViewModel.onSearchQueryChanged(it) },
@@ -130,7 +151,9 @@ fun NotesAppNavigation(
                     },
                     onDialogConfirm = { title, text ->
                         notesViewModel.addNote(title, text)
-                    }
+                    },
+                    darkTheme = darkTheme,
+                    onThemeChanged = onThemeChanged
                 )
             }
 
@@ -173,248 +196,4 @@ fun NotesAppNavigation(
             }
         }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun NoteDetailScreen(
-    note: Note?,
-    onBackClick: () -> Unit,
-    onSaveClick: (Note) -> Unit,
-    onDeleteClick: (Note) -> Unit
-) {
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Редактирование") },
-                navigationIcon = {
-                    IconButton(onBackClick) {
-                        Icon(
-                            painterResource(R.drawable.baseline_arrow_back_24),
-                            contentDescription = "Back"
-                        )
-                    }
-                },
-                actions = {
-                    IconButton({ onDeleteClick(note!!) }) {
-                        Icon(
-                            painterResource(R.drawable.baseline_delete_24),
-                            contentDescription = "Удалить"
-                        )
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-
-        if (note == null) {
-            Text("Заметка не найдена")
-            return@Scaffold
-        }
-
-        var title by remember { mutableStateOf(note.title) }
-        var text by remember { mutableStateOf(note.text) }
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Заголовок") },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                label = { Text("Текст заметки") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
-
-            Button(
-                onClick = {
-                    if (title.isNotBlank()) onSaveClick(note.copy(title = title, text = text))
-                }
-            ) {
-                Text("Сохранить")
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun NotesListScreen(
-    notes: List<Note>,
-    isLoading : Boolean,
-    searchQuery : String,
-    onSearchQueryChanged: (String) -> Unit,
-    onCardClick: (Int) -> Unit,
-    onDialogConfirm: (String, String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-
-    var showDialog by remember { mutableStateOf(false) }
-
-
-    Scaffold(
-        floatingActionButton = {
-            FloatingActionButton(onClick = { showDialog = true }) {
-                Icon(
-                    painterResource(R.drawable.round_add_24),
-                    "Add"
-                )
-            }
-        },
-        topBar = {
-            TopAppBar(
-                title = { Text("TODO app") }
-            )
-        }
-    ) { innerPadding ->
-
-        if (isLoading) {
-            Column(
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                CircularProgressIndicator()
-            }
-            return@Scaffold
-        }
-
-        LazyColumn(
-            modifier = modifier
-                .padding(innerPadding)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChanged,
-                    label = { Text("Поиск") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            items(items = notes, key = { note -> note.id }) { note ->
-                NoteCard(
-                    note,
-                    onCardClick,
-                    Modifier.animateItem()
-                )
-            }
-            item {
-                Text("Количество элементов = ${notes.size}")
-            }
-        }
-    }
-
-    if (showDialog) {
-        AddNoteDialog(
-            { showDialog = false },
-            { title, text ->
-                onDialogConfirm(title, text)
-                showDialog = false
-            }
-        )
-    }
-
-}
-
-
-@Composable
-fun NoteCard(note: Note, onClick: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(
-                onClick = { onClick(note.id) }
-            ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = note.title, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(text = note.text, color = Color.DarkGray)
-            }
-        }
-    }
-}
-
-@Composable
-fun AddNoteDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (String, String) -> Unit
-) {
-    var title by remember { mutableStateOf("") }
-    var text by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Новая заметка") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Название задачи") },
-                    singleLine = true
-                )
-
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    label = { Text("Описание задачи") }
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(title, text) },
-                enabled = title.isNotBlank()
-            ) { Text("Добавить") }
-        },
-        dismissButton = {
-            Button(
-                onClick = onDismiss,
-            ) { Text("Отмена") }
-        }
-    )
-}
-
-@Preview
-@Composable
-fun DialogPreview() {
-    AddNoteDialog(
-        {}, { _, _1 -> Unit }
-    )
-}
-
-@Preview
-@Composable
-fun NoteCardPreview() {
-    NoteCard(
-        Note(0, "Тестовая карточка", "Тестовое описание"),
-        {},
-        Modifier
-    )
 }
